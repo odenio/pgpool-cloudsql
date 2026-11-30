@@ -207,6 +207,7 @@ while true; do
   # all of the current replicas, but that's fine: it's a no-op)
   for replspec in "${current_replicas[@]}"; do
     IFS="," read -r repl_dbname repl_private_ip <<<"${replspec}"
+    [[ -n "${repl_private_ip}" ]] || continue
     if ! replspec_has_ip "${repl_private_ip}" "${active_replicas[@]}"; then
       pool_node_id="$(get_repl_pool_node_id "${repl_private_ip}" "${STATEDIR}")"
       if [[ -z "${pool_node_id}" ]]; then
