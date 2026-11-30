@@ -22,7 +22,8 @@ STATEDIR="${STATEDIR:-"/etc/pgpool/nodes"}"
 REFRESH_INTERVAL="${REFRESH_INTERVAL:-60}" # how often in seconds to check for topology changes
 PRUNE_THRESHOLD="${PRUNE_THRESHOLD:-900}"  # how long to wait before pruning a missing replica
 STAY_IN_REGION="${STAY_IN_REGION:-"true"}"
-REATTACH_AFTER_LOOPS="${REATTACH_AFTER_LOOPS:-2}" # loops a replica must be down in pgpool but pass a health-check login before re-attaching
+REATTACH_AFTER_LOOPS="${REATTACH_AFTER_LOOPS:-2}" # loops a replica must be down in pgpool but pass a health-check login before re-attaching; 0 disables
+REDEGENERATE_WINDOW=10                             # a re-attached node that goes down again within this many loops doubles its required streak
 
 export STATEDIR
 
@@ -65,7 +66,18 @@ declare -a active_replicas
 declare -A replica_touchpoints
 declare -A down_reachable_loops
 declare -A down_reachable_last_loop
+declare -A reattached_at_loop
+declare -A reattach_backoff
 loop_seq=0
+
+reattach_enabled=true
+if [[ "${REATTACH_AFTER_LOOPS}" == "0" ]]; then
+  log info "REATTACH_AFTER_LOOPS=0: replicas that pgpool marks down will not be re-attached"
+  reattach_enabled=false
+elif ! health_check_password="$(health_check_plain_password)"; then
+  log warning "HEALTH_CHECK_PASSWORD is md5, AES or SCRAM encoded and cannot be used for a login check; replicas that pgpool marks down will not be re-attached"
+  reattach_enabled=false
+fi
 
 while true; do
   loop_seq=$((loop_seq + 1))
@@ -195,7 +207,7 @@ while true; do
   # all of the current replicas, but that's fine: it's a no-op)
   for replspec in "${current_replicas[@]}"; do
     IFS="," read -r repl_dbname repl_private_ip <<<"${replspec}"
-    if ! printf '%s\0' "${active_replicas[@]}" | grep -qzoP "${repl_private_ip}\n?"; then
+    if ! replspec_has_ip "${repl_private_ip}" "${active_replicas[@]}"; then
       pool_node_id="$(get_repl_pool_node_id "${repl_private_ip}" "${STATEDIR}")"
       if [[ -z "${pool_node_id}" ]]; then
         log error "Could not get a pool node id for ${repl_private_ip}, which is probably very bad; skipping"
@@ -213,11 +225,16 @@ while true; do
   # row.
   # A streak continues only from the immediately preceding loop, so any loop
   # that skips or fails this check (including whole-loop retries) resets it.
-  for replspec in "${current_replicas[@]}"; do
+  # A node that goes down again soon after a re-attach needs a longer streak
+  # next time, so a replica that keeps failing pgpool's check stops flapping.
+  reattach_candidates=()
+  [[ "${reattach_enabled}" != true ]] || reattach_candidates=("${current_replicas[@]}")
+  for replspec in "${reattach_candidates[@]}"; do
     IFS="," read -r repl_dbname repl_private_ip <<<"${replspec}"
     [[ -n "${repl_private_ip}" ]] || continue
     pool_node_id="$(get_repl_pool_node_id "${repl_private_ip}" "${STATEDIR}")" || true
     [[ -n "${pool_node_id}" ]] || continue
+    streak_key="${pool_node_id},${repl_private_ip}"
 
     if ! node_info="$(pcp_node_info -h localhost -w -n "${pool_node_id}" 2>&1)"; then
       log error "pcp_node_info failed for node ${pool_node_id} (${repl_private_ip}): ${node_info}"
@@ -231,28 +248,46 @@ while true; do
       log warning "pgpool node ${pool_node_id} is ${node_host}, expected ${repl_private_ip}; not checking it this loop"
       continue
     fi
-    [[ "${node_status}" == "3" ]] || continue
+    reattached_at="${reattached_at_loop["${streak_key}"]:-}"
+    if [[ "${node_status}" != "3" ]]; then
+      if [[ -n "${reattached_at}" ]] && ((loop_seq - reattached_at > REDEGENERATE_WINDOW)); then
+        unset "reattached_at_loop[${streak_key}]" "reattach_backoff[${streak_key}]"
+      fi
+      continue
+    fi
+    if [[ -n "${reattached_at}" ]]; then
+      if ((loop_seq - reattached_at <= REDEGENERATE_WINDOW)); then
+        backoff=$((${reattach_backoff["${streak_key}"]:-1} * 2))
+        ((backoff <= 32)) || backoff=32
+        reattach_backoff["${streak_key}"]="${backoff}"
+        log warning "Node ${pool_node_id} (${repl_dbname} at ${repl_private_ip}) went down again $((loop_seq - reattached_at)) loops after being re-attached; next re-attach needs $((REATTACH_AFTER_LOOPS * backoff)) loops"
+      else
+        unset "reattach_backoff[${streak_key}]"
+      fi
+      unset "reattached_at_loop[${streak_key}]"
+    fi
 
-    if ! login_err="$(health_check_login "${repl_private_ip}")"; then
+    if ! login_err="$(health_check_login "${repl_private_ip}" "${health_check_password}")"; then
       log warning "Node ${pool_node_id} (${repl_dbname} at ${repl_private_ip}) is ${node_status_name} in pgpool and health-check login fails: ${login_err}"
       continue
     fi
 
-    streak_key="${pool_node_id},${repl_private_ip}"
+    required=$((REATTACH_AFTER_LOOPS * ${reattach_backoff["${streak_key}"]:-1}))
     streak=1
     if [[ "${down_reachable_last_loop["${streak_key}"]:-}" == "$((loop_seq - 1))" ]]; then
       streak=$((${down_reachable_loops["${streak_key}"]} + 1))
     fi
     down_reachable_loops["${streak_key}"]="${streak}"
     down_reachable_last_loop["${streak_key}"]="${loop_seq}"
-    if [[ "${streak}" -lt "${REATTACH_AFTER_LOOPS}" ]]; then
-      log warning "Node ${pool_node_id} (${repl_dbname} at ${repl_private_ip}) is ${node_status_name} in pgpool but health-check login succeeds (${streak}/${REATTACH_AFTER_LOOPS}); will re-attach if this persists"
+    if [[ "${streak}" -lt "${required}" ]]; then
+      log warning "Node ${pool_node_id} (${repl_dbname} at ${repl_private_ip}) is ${node_status_name} in pgpool but health-check login succeeds (${streak}/${required}); will re-attach if this persists"
       continue
     fi
 
     log warning "Re-attaching node ${pool_node_id} (${repl_dbname} at ${repl_private_ip}): ${node_status_name} in pgpool but health-check login succeeded for ${streak} loops"
     ${DRY_RUN} pcp_attach_node -h localhost -w -n "${pool_node_id}" || log error "Could not re-attach node ${pool_node_id} (${repl_private_ip})"
     unset "down_reachable_last_loop[${streak_key}]" "down_reachable_loops[${streak_key}]"
+    reattached_at_loop["${streak_key}"]="${loop_seq}"
   done
   for streak_key in "${!down_reachable_last_loop[@]}"; do
     if [[ "${down_reachable_last_loop["${streak_key}"]}" != "${loop_seq}" ]]; then

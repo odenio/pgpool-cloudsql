@@ -80,12 +80,35 @@ parse_pcp_node_info() {
   awk 'NF >= 5 && $3 ~ /^[0-9]+$/ { print $1, $3, $5; found = 1; exit } END { exit !found }'
 }
 
+# True if a "name,ip" entry in the remaining arguments has exactly this IP.
+replspec_has_ip() {
+  local ip="${1}" spec
+  shift
+  for spec in "$@"; do
+    [[ "${spec##*,}" == "${ip}" ]] && return 0
+  done
+  return 1
+}
+
+# Print HEALTH_CHECK_PASSWORD as the plaintext pgpool would log in with, using
+# the prefix rules of get_password_type() in pgpool's pool_passwd.c.  Fails for
+# the md5, AES and SCRAM forms, which only pgpool itself can use.
+health_check_plain_password() {
+  local pw="${HEALTH_CHECK_PASSWORD:-}"
+  case "${pw}" in
+    md5*) [[ "${#pw}" -ne 35 ]] || return 1 ;;
+    AES* | SCRAM-SHA-256\$*) return 1 ;;
+    TEXT*) pw="${pw#TEXT}" ;;
+  esac
+  printf '%s' "${pw}"
+}
+
 # Log in to a backend the way pgpool's health check does (same user, password
-# and database), so success means the health check would pass too.  Prints
-# psql's error on failure.
+# and database, no SSL since pgpool.conf leaves ssl off), so success means the
+# health check would pass too.  Prints psql's error on failure.
 health_check_login() {
-  PGPASSWORD="${HEALTH_CHECK_PASSWORD:-}" PGCONNECT_TIMEOUT=5 \
-    psql -w -X -A -t -q -h "${1}" -p 5432 -U "${HEALTH_CHECK_USERNAME}" \
+  PGPASSWORD="${2}" PGSSLMODE=disable PGCONNECT_TIMEOUT=5 \
+    timeout 15 psql -w -X -A -t -q -h "${1}" -p 5432 -U "${HEALTH_CHECK_USERNAME}" \
     -d "${HEALTH_CHECK_DATABASE:-postgres}" -o /dev/null -c 'SELECT 1' 2>&1
 }
 

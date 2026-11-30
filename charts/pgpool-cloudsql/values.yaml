@@ -126,7 +126,8 @@ discovery:
   pruneThreshold: 900
   # If pgpool has marked a RUNNABLE replica down (e.g. after a health check failed
   # during a restart) and the replica accepts a health-check login for this many
-  # consecutive discovery loops, re-attach it.
+  # consecutive discovery loops, re-attach it.  0 disables this, and is needed
+  # if you detach replicas by hand with pcp_detach_node.
   reattachAfterLoops: 2
 
 exporter:

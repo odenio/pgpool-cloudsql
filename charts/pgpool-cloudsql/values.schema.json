@@ -795,7 +795,7 @@
                 },
                 "reattachAfterLoops": {
                     "type": "integer",
-                    "minimum": 1,
+                    "minimum": 0,
                     "default": 2,
                     "title": "The reattachAfterLoops Schema",
                     "examples": [

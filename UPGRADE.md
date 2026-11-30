@@ -7,6 +7,10 @@ pgpool has marked down once they accept a login as the health check user for
 two consecutive loops, instead of leaving them down until the pod is replaced.
 The number of loops is set by the new `discovery.reattachAfterLoops` value (default `2`).
 
+This also undoes manual `pcp_detach_node` calls on healthy replicas. To keep a
+replica out of the pool, give it a `discovery.replicaSkipLabel` label instead,
+or set `discovery.reattachAfterLoops: 0` to turn re-attaching off.
+
 ## `v1.7.2` → `v1.7.3`
 
 This is a maintenance release: the runtime image now runs `apk upgrade` in
