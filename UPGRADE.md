@@ -1,5 +1,12 @@
 # Upgrading Steps
 
+## `v1.7.3` → `v1.7.4`
+
+This is a bugfix release: the discovery loop now re-attaches replicas that
+pgpool has marked down once they accept connections for two consecutive
+loops (`REATTACH_AFTER_LOOPS`), instead of leaving them down until the pod is
+replaced. No configuration changes.
+
 ## `v1.7.2` → `v1.7.3`
 
 This is a maintenance release: the runtime image now runs `apk upgrade` in

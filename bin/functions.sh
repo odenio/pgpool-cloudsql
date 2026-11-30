@@ -72,6 +72,14 @@ get_repl_pool_node_id() {
   echo "${suffix}"
 }
 
+# Read non-verbose pcp_node_info output on stdin and print
+# "<hostname> <status code> <status name>".  Field order is fixed by
+# output_nodeinfo_result() in pgpool's pcp_frontend_client.c; status codes
+# are 0 unused, 1 waiting, 2 up, 3 down (includes quarantine).
+parse_pcp_node_info() {
+  awk 'NF >= 5 && $3 ~ /^[0-9]+$/ { print $1, $3, $5; found = 1; exit } END { exit !found }'
+}
+
 get_metadata() {
   CURLFLAGS="-sf"
   if [ "${DEBUG}" = "true" ]; then
