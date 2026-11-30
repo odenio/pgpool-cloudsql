@@ -64,8 +64,11 @@ mkdir -p "${STATEDIR}"
 declare -a active_replicas
 declare -A replica_touchpoints
 declare -A down_reachable_loops
+declare -A down_reachable_last_loop
+loop_seq=0
 
 while true; do
+  loop_seq=$((loop_seq + 1))
   log info "Looking up primary instance matching prefix '${PRIMARY_INSTANCE_PREFIX}'"
   until mapfile -t primary_instances < <(
     gcloud \
@@ -207,13 +210,13 @@ while true; do
   # requires a streaming replication state that Cloud SQL replicas do not
   # report.  Re-attach replicas that pgpool holds down but that accept
   # connections, once that has held for REATTACH_AFTER_LOOPS loops in a row.
-  declare -A seen_node_ids=()
+  # A streak continues only from the immediately preceding loop, so any loop
+  # that skips or fails this check (including whole-loop retries) resets it.
   for replspec in "${current_replicas[@]}"; do
     IFS="," read -r repl_dbname repl_private_ip <<<"${replspec}"
     [[ -n "${repl_private_ip}" ]] || continue
     pool_node_id="$(get_repl_pool_node_id "${repl_private_ip}" "${STATEDIR}")" || true
     [[ -n "${pool_node_id}" ]] || continue
-    seen_node_ids["${pool_node_id}"]=1
 
     if ! node_info="$(pcp_node_info -h localhost -w -n "${pool_node_id}" 2>&1)"; then
       log error "pcp_node_info failed for node ${pool_node_id} (${repl_private_ip}): ${node_info}"
@@ -227,31 +230,34 @@ while true; do
       log warning "pgpool node ${pool_node_id} is ${node_host}, expected ${repl_private_ip}; not checking it this loop"
       continue
     fi
-    if [[ "${node_status}" != "3" ]]; then
-      down_reachable_loops["${pool_node_id}"]=0
-      continue
-    fi
+    [[ "${node_status}" == "3" ]] || continue
 
     if ! pg_isready -q -h "${repl_private_ip}" -p 5432 -t 5; then
       log warning "Node ${pool_node_id} (${repl_dbname} at ${repl_private_ip}) is ${node_status_name} in pgpool and not accepting connections"
-      down_reachable_loops["${pool_node_id}"]=0
       continue
     fi
 
-    down_reachable_loops["${pool_node_id}"]=$((${down_reachable_loops["${pool_node_id}"]:-0} + 1))
-    if [[ "${down_reachable_loops["${pool_node_id}"]}" -lt "${REATTACH_AFTER_LOOPS}" ]]; then
-      log warning "Node ${pool_node_id} (${repl_dbname} at ${repl_private_ip}) is ${node_status_name} in pgpool but accepting connections (${down_reachable_loops["${pool_node_id}"]}/${REATTACH_AFTER_LOOPS}); will re-attach if this persists"
+    streak_key="${pool_node_id},${repl_private_ip}"
+    streak=1
+    if [[ "${down_reachable_last_loop["${streak_key}"]:-}" == "$((loop_seq - 1))" ]]; then
+      streak=$((${down_reachable_loops["${streak_key}"]} + 1))
+    fi
+    down_reachable_loops["${streak_key}"]="${streak}"
+    down_reachable_last_loop["${streak_key}"]="${loop_seq}"
+    if [[ "${streak}" -lt "${REATTACH_AFTER_LOOPS}" ]]; then
+      log warning "Node ${pool_node_id} (${repl_dbname} at ${repl_private_ip}) is ${node_status_name} in pgpool but accepting connections (${streak}/${REATTACH_AFTER_LOOPS}); will re-attach if this persists"
       continue
     fi
 
-    log warning "Re-attaching node ${pool_node_id} (${repl_dbname} at ${repl_private_ip}): ${node_status_name} in pgpool but accepting connections for ${down_reachable_loops["${pool_node_id}"]} loops"
+    log warning "Re-attaching node ${pool_node_id} (${repl_dbname} at ${repl_private_ip}): ${node_status_name} in pgpool but accepting connections for ${streak} loops"
     ${DRY_RUN} pcp_attach_node -h localhost -w -n "${pool_node_id}" || log error "Could not re-attach node ${pool_node_id} (${repl_private_ip})"
-    down_reachable_loops["${pool_node_id}"]=0
+    unset "down_reachable_last_loop[${streak_key}]" "down_reachable_loops[${streak_key}]"
   done
-  for node_id in "${!down_reachable_loops[@]}"; do
-    [[ -n "${seen_node_ids["${node_id}"]:-}" ]] || unset "down_reachable_loops[${node_id}]"
+  for streak_key in "${!down_reachable_last_loop[@]}"; do
+    if [[ "${down_reachable_last_loop["${streak_key}"]}" != "${loop_seq}" ]]; then
+      unset "down_reachable_last_loop[${streak_key}]" "down_reachable_loops[${streak_key}]"
+    fi
   done
-  unset seen_node_ids
 
   active_replicas=("${current_replicas[@]}")
 
