@@ -110,6 +110,8 @@ spec:
           value: {{ .Values.discovery.stayInRegion | quote }}
         - name: PRUNE_THRESHOLD
           value: {{ .Values.discovery.pruneThreshold | quote }}
+        - name: REATTACH_AFTER_LOOPS
+          value: {{ .Values.discovery.reattachAfterLoops | quote }}
         - name: PROCESS_MANAGEMENT_MODE
           value: {{ .Values.pgpool.processManagementMode | quote }}
         - name: PROCESS_MANAGEMENT_STRATEGY

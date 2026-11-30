@@ -4,8 +4,8 @@
 
 This is a bugfix release: the discovery loop now re-attaches replicas that
 pgpool has marked down once they accept connections for two consecutive
-loops (`REATTACH_AFTER_LOOPS`), instead of leaving them down until the pod is
-replaced. No configuration changes.
+loops, instead of leaving them down until the pod is replaced. The number of
+loops is set by the new `discovery.reattachAfterLoops` value (default `2`).
 
 ## `v1.7.2` → `v1.7.3`
 
