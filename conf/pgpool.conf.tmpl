@@ -63,7 +63,7 @@ backend_application_name0 = 'server0'
 # Note that the reported weight in SHOW POOL_NODES may not necessarily agree with
 # what we set here: pgpool never prunes down nodes, and will recalculate weights
 # based on its view of available servers.  Replicas that pgpool marks down are
-# re-attached by discovery.sh once they accept connections again.
+# re-attached by discovery.sh once a health-check login succeeds again.
 
 {{ $replicas := environment "replica_ip_" -}}
 {{ $num_replicas := len $replicas -}}

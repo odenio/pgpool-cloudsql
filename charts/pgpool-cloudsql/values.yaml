@@ -125,8 +125,8 @@ discovery:
   # the config and forcing a reload
   pruneThreshold: 900
   # If pgpool has marked a RUNNABLE replica down (e.g. after a health check failed
-  # during a restart) and the replica accepts connections for this many consecutive
-  # discovery loops, re-attach it.
+  # during a restart) and the replica accepts a health-check login for this many
+  # consecutive discovery loops, re-attach it.
   reattachAfterLoops: 2
 
 exporter:

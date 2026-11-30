@@ -80,6 +80,15 @@ parse_pcp_node_info() {
   awk 'NF >= 5 && $3 ~ /^[0-9]+$/ { print $1, $3, $5; found = 1; exit } END { exit !found }'
 }
 
+# Log in to a backend the way pgpool's health check does (same user, password
+# and database), so success means the health check would pass too.  Prints
+# psql's error on failure.
+health_check_login() {
+  PGPASSWORD="${HEALTH_CHECK_PASSWORD:-}" PGCONNECT_TIMEOUT=5 \
+    psql -w -X -A -t -q -h "${1}" -p 5432 -U "${HEALTH_CHECK_USERNAME}" \
+    -d "${HEALTH_CHECK_DATABASE:-postgres}" -o /dev/null -c 'SELECT 1' 2>&1
+}
+
 get_metadata() {
   CURLFLAGS="-sf"
   if [ "${DEBUG}" = "true" ]; then

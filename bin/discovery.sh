@@ -22,7 +22,7 @@ STATEDIR="${STATEDIR:-"/etc/pgpool/nodes"}"
 REFRESH_INTERVAL="${REFRESH_INTERVAL:-60}" # how often in seconds to check for topology changes
 PRUNE_THRESHOLD="${PRUNE_THRESHOLD:-900}"  # how long to wait before pruning a missing replica
 STAY_IN_REGION="${STAY_IN_REGION:-"true"}"
-REATTACH_AFTER_LOOPS="${REATTACH_AFTER_LOOPS:-2}" # loops a replica must be down in pgpool but reachable before re-attaching
+REATTACH_AFTER_LOOPS="${REATTACH_AFTER_LOOPS:-2}" # loops a replica must be down in pgpool but pass a health-check login before re-attaching
 
 export STATEDIR
 
@@ -208,8 +208,9 @@ while true; do
 
   # pgpool never fails a degenerated replica back on its own: auto_failback
   # requires a streaming replication state that Cloud SQL replicas do not
-  # report.  Re-attach replicas that pgpool holds down but that accept
-  # connections, once that has held for REATTACH_AFTER_LOOPS loops in a row.
+  # report.  Re-attach replicas that pgpool holds down but that accept a
+  # health-check login, once that has held for REATTACH_AFTER_LOOPS loops in a
+  # row.
   # A streak continues only from the immediately preceding loop, so any loop
   # that skips or fails this check (including whole-loop retries) resets it.
   for replspec in "${current_replicas[@]}"; do
@@ -232,8 +233,8 @@ while true; do
     fi
     [[ "${node_status}" == "3" ]] || continue
 
-    if ! pg_isready -q -h "${repl_private_ip}" -p 5432 -t 5; then
-      log warning "Node ${pool_node_id} (${repl_dbname} at ${repl_private_ip}) is ${node_status_name} in pgpool and not accepting connections"
+    if ! login_err="$(health_check_login "${repl_private_ip}")"; then
+      log warning "Node ${pool_node_id} (${repl_dbname} at ${repl_private_ip}) is ${node_status_name} in pgpool and health-check login fails: ${login_err}"
       continue
     fi
 
@@ -245,11 +246,11 @@ while true; do
     down_reachable_loops["${streak_key}"]="${streak}"
     down_reachable_last_loop["${streak_key}"]="${loop_seq}"
     if [[ "${streak}" -lt "${REATTACH_AFTER_LOOPS}" ]]; then
-      log warning "Node ${pool_node_id} (${repl_dbname} at ${repl_private_ip}) is ${node_status_name} in pgpool but accepting connections (${streak}/${REATTACH_AFTER_LOOPS}); will re-attach if this persists"
+      log warning "Node ${pool_node_id} (${repl_dbname} at ${repl_private_ip}) is ${node_status_name} in pgpool but health-check login succeeds (${streak}/${REATTACH_AFTER_LOOPS}); will re-attach if this persists"
       continue
     fi
 
-    log warning "Re-attaching node ${pool_node_id} (${repl_dbname} at ${repl_private_ip}): ${node_status_name} in pgpool but accepting connections for ${streak} loops"
+    log warning "Re-attaching node ${pool_node_id} (${repl_dbname} at ${repl_private_ip}): ${node_status_name} in pgpool but health-check login succeeded for ${streak} loops"
     ${DRY_RUN} pcp_attach_node -h localhost -w -n "${pool_node_id}" || log error "Could not re-attach node ${pool_node_id} (${repl_private_ip})"
     unset "down_reachable_last_loop[${streak_key}]" "down_reachable_loops[${streak_key}]"
   done
