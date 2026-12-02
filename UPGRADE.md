@@ -1,5 +1,18 @@
 # Upgrading Steps
 
+## `v1.7.3` → `v1.7.4`
+
+This is a bugfix release: the discovery loop now re-attaches replicas that
+pgpool has marked down once they accept a login as the health check user for
+two consecutive loops, instead of leaving them down until the pod is replaced.
+The number of loops is set by the new `discovery.reattachAfterLoops` value (default `2`).
+
+This also undoes manual `pcp_detach_node` calls on healthy replicas. To keep a
+replica out of the pool, first give it a `discovery.replicaSkipLabel` label so
+discovery stops re-attaching it, then run `pcp_detach_node` for it in each
+pgpool pod: the label alone does not remove a replica that is already
+configured. Or set `discovery.reattachAfterLoops: 0` to turn re-attaching off.
+
 ## `v1.7.2` → `v1.7.3`
 
 This is a maintenance release: the runtime image now runs `apk upgrade` in

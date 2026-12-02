@@ -46,6 +46,7 @@ instance no matter what.  This is configureable at deploy time as
 
 Old Version | New Version | Upgrade Guide
 --- | --- | ---
+v1.7.3 | v1.7.4 | [link](UPGRADE.md#v173--v174)
 v1.7.2 | v1.7.3 | [link](UPGRADE.md#v172--v173)
 v1.7.1 | v1.7.2 | [link](UPGRADE.md#v171--v172)
 v1.7.0 | v1.7.1 | [link](UPGRADE.md#v170--v171)
@@ -86,7 +87,7 @@ helm repo update
 ```sh
 export RELEASE_NAME=my-pgpool-service # a name (you will need 1 installed chart for each primary DB)
 export NAMESPACE=my-k8s-namespace     # a kubernetes namespace
-export CHART_VERSION=1.7.3            # a chart version: https://github.com/odenio/pgpool-cloudsql/releases
+export CHART_VERSION=1.7.4            # a chart version: https://github.com/odenio/pgpool-cloudsql/releases
 export VALUES_FILE=./my_values.yaml   # your values file
 
 helm install \
@@ -128,7 +129,7 @@ Parameter | Description | Default
 --- | --- | ---
 `deploy.replicaCount` | Number of pod replicas to deploy | `1`
 `deploy.repository` | Docker image repository of the runtime container image | `odentech/pgpool-cloudsql`
-`deploy.tag` | If set, override the tag of the runtime container image. If left empty, we use the concatenation of the chart version (`1.7.3`) and the selected `pgpool.version` e.g. `1.7.3-4.5.12` | `""`
+`deploy.tag` | If set, override the tag of the runtime container image. If left empty, we use the concatenation of the chart version (`1.7.4`) and the selected `pgpool.version` e.g. `1.7.4-4.5.12` | `""`
 `deploy.service.tier` | Value for the "tier" [label](https://kubernetes.io/docs/concepts/overview/working-with-objects/labels/) applied to the kubernetes [service](https://kubernetes.io/docs/concepts/services-networking/service/) | `db`
 `deploy.service.additionalLabels` | Map of additional k/v string pairs to add as labels for the kubernetes service | `{}`
 `deploy.annotations` | Kubernetes [annotation](https://kubernetes.io/docs/concepts/overview/working-with-objects/annotations/) spec applied to the deployment pods | `{}`
@@ -199,6 +200,7 @@ Parameter | Description | Default
 `discovery.primaryInstancePrefix` | *REQUIRED* Search sting used to find the primary instance ID; is fed to `gcloud sql instances list --filter name:${PRIMARY_INSTANCE_PREFIX}`.  *Must* match only one instance. | (none)
 `discovery.replicaSkipLabel` | If set, replicas that have any listed GCP instance label set to `"true"` will be excluded from pgpool's backend pool. Provide either a single label or a comma-separated list. This is useful for dedicating specific read replicas to other consumers (e.g. analytics) without pgpool load-balancing application traffic to them. | `""`
 `discovery.pruneThreshold` | Threshold in seconds after which an undiscoverable (missing or not in state `RUNNABLE`) replica will be removed from the generated configuration file. | `900`
+`discovery.reattachAfterLoops` | Number of consecutive discovery loops a `RUNNABLE` replica that pgpool has marked down must accept a login as `pgpool.healthCheckUsername` before it is re-attached. Needs a plaintext (or `TEXT`-prefixed) `pgpool.healthCheckPassword`; md5, AES and SCRAM forms disable it. A node that goes down again within 10 loops of a re-attach needs twice as many next time (up to 32x). `0` disables re-attaching, which also stops discovery from undoing manual `pcp_detach_node` calls. | `2`
 
 <hr>
 </details>
